@@ -1,0 +1,10 @@
+{
+  "PluginID": "708fa577b1454bc9b57aa1426c04520f",
+  "Name": "Azure Speech",
+  "Description": "Streaming Azure Speech TTS with English, Mandarin, Japanese, Korean, Italian and Cantonese voices",
+  "Author": "Local development",
+  "Version": "1.3.4",
+  "Website": "https://learn.microsoft.com/azure/ai-services/speech-service/",
+  "ExecuteFileName": "STranslate.Plugin.Tts.AzureSpeech.dll",
+  "IconPath": "icon.png"
+}

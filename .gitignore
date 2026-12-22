@@ -1,0 +1,42 @@
+.vs/
+bin/
+obj/
+*_wpftmp.csproj
+*.wpftmp.csproj
+*.user
+.idea/
+.dist/
+
+packages/
+
+.DS_Store
+
+src/Plugins/ThirdPlugins/
+publish/
+
+# rust
+target/
+
+# claude code
+[Nn][Uu][Ll]
+
+# superpowers docs
+docs/superpowers/
+
+# Local application state and development archives
+PortableConfig/
+**/PortableConfig/
+**/ServiceSettings.json
+**/HotkeySettings.json
+.codex-thread-id
+.codex/
+试用程序*/
+源码存档*/
+/extensions/**/artifacts/
+*.spkg
+*.dpapi
+*.onnx
+*.sqlite3
+.env
+.env.*
+/publish/

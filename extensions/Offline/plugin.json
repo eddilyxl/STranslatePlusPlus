@@ -1,0 +1,10 @@
+{
+  "PluginID": "0d1b266a966b48c496fb18e3190de55c",
+  "Name": "离线翻译 · 中英",
+  "Description": "本地 CPU 推理，适合日常短句。仅本服务离线。",
+  "Author": "STranslate++",
+  "Version": "1.0.0",
+  "Website": "https://github.com/OpenNMT/CTranslate2",
+  "ExecuteFileName": "STranslate.Plugin.Translate.Offline.dll",
+  "IconPath": "icon.png"
+}

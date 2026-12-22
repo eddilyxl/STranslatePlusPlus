@@ -1,0 +1,49 @@
+name: Verify STranslate++
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest # 添加EnableWindowsTargeting可支持跨平台编译WPF项目
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Check committed history for credentials
+      shell: pwsh
+      run: |
+        $zip = Join-Path $env:RUNNER_TEMP 'gitleaks.zip'
+        Invoke-WebRequest 'https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip' -OutFile $zip
+        if ((Get-FileHash $zip).Hash -ne 'd29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e') { throw 'Invalid scanner checksum' }
+        Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP/gitleaks"
+        & "$env:RUNNER_TEMP/gitleaks/gitleaks.exe" git --log-opts=HEAD --redact=100 --no-banner
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: '10.0.x'
+
+    - name: Build and Pack
+      shell: pwsh
+      run: .\build-plus.ps1
+
+    - name: Check unpacked release files for credentials
+      shell: pwsh
+      run: '& "$env:RUNNER_TEMP/gitleaks/gitleaks.exe" dir publish --redact=100 --no-banner'
+
+    - name: Upload verified packages
+      uses: actions/upload-artifact@v4
+      with:
+        name: STranslatePlusPlus-win-x64
+        path: |
+          publish/*.zip
+          publish/*.spkg
+          publish/SHA256SUMS-*.txt

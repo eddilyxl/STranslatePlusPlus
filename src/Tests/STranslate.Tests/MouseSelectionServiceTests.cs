@@ -149,6 +149,41 @@ public class MouseSelectionServiceTests
     }
 
     [Fact]
+    public void EmptySelectionDoesNotOfferIconOrCopy()
+    {
+        var hook = new FakeMouseHookService();
+        int copies = 0, icons = 0, probes = 0;
+        using var service = CreateService(hook, new Settings(),
+            _ => { copies++; return Task.FromResult<string?>("old clipboard"); },
+            _ => { probes++; return Task.FromResult(false); });
+        service.IconRequested += (_, _) => icons++;
+        Assert.True(service.ApplyPersistentFeatures(false, true));
+        hook.RaiseSelectionCompleted(new Point(20, 30));
+        Assert.Equal(1, probes);
+        Assert.Equal(0, icons);
+        Assert.Equal(0, copies);
+    }
+
+    [Fact]
+    public async Task NewMouseDownInvalidatesPendingIcon()
+    {
+        var hook = new FakeMouseHookService();
+        var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var icons = new System.Collections.Concurrent.ConcurrentQueue<Point>();
+        using var service = CreateService(hook, new Settings(), _ => Task.FromResult<string?>(null),
+            point => point.X == 20 ? pending.Task : Task.FromResult(true));
+        service.IconRequested += (_, point) => icons.Enqueue(point);
+        Assert.True(service.ApplyPersistentFeatures(false, true));
+        var previous = service.RequestIconAsync(new Point(20, 30));
+        hook.RaiseSelectionStarted(new Point(42, 40));
+        hook.RaiseSelectionCompleted(new Point(60, 40));
+        Assert.Equal(new Point(60, 40), Assert.Single(icons));
+        pending.SetResult(true);
+        await previous.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(new Point(60, 40), Assert.Single(icons));
+    }
+
+    [Fact]
     public async Task IconModeDefersTextCaptureUntilRequested()
     {
         var hook = new FakeMouseHookService();
@@ -327,8 +362,9 @@ public class MouseSelectionServiceTests
     private static MouseSelectionService CreateService(
         IMouseHookService hook,
         Settings settings,
-        Func<int, Task<string?>> getSelectedTextAsync) =>
-        new(hook, settings, NullLogger<MouseSelectionService>.Instance, getSelectedTextAsync);
+        Func<int, Task<string?>> getSelectedTextAsync, Func<Point, Task<bool>>? hasSelection = null) =>
+        new(hook, settings, NullLogger<MouseSelectionService>.Instance, getSelectedTextAsync,
+            hasSelection ?? (_ => Task.FromResult(true)));
 
     private static MouseSelectionGestureDetector CreateGestureDetector(uint doubleClickTime = 500) =>
         new(4, 4, 8, 8, doubleClickTime);

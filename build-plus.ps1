@@ -1,5 +1,5 @@
 param(
-    [string]$Version = '2.0.10-plus.10',
+    [string]$Version = '2.0.10-plus.11',
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'publish'),
     [string]$Dotnet = 'dotnet'
 )

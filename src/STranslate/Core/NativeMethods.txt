@@ -87,3 +87,6 @@ BringWindowToTop
 RegisterWindowMessage
 DwmSetWindowAttribute
 DwmFlush
+CUIAutomation
+IUIAutomation
+IUIAutomationTextPattern

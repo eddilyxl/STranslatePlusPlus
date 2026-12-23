@@ -84,7 +84,7 @@ internal sealed class InlineReadingController : IDisposable
         _popup = new Popup {
             Placement = PlacementMode.RelativePoint, AllowsTransparency = true, StaysOpen = false,
             Child = new Border {
-                MinWidth = 160, MaxWidth = 320, Padding = new Thickness(10), CornerRadius = new CornerRadius(6),
+                MaxWidth = 320, Padding = new Thickness(10), CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(1), Child = content
             }
         };
@@ -119,17 +119,17 @@ internal sealed class InlineReadingController : IDisposable
         if (e.PropertyName is nameof(Settings.SourceLang) or nameof(Settings.TargetLang) or nameof(Settings.Language)
             || (_compact && e.PropertyName == nameof(Settings.QuickTranslationServiceId))
             || (!_compact && e.PropertyName is nameof(Settings.InlineDictionaryEnabled) or nameof(Settings.InlineDictionaryTranslationServiceId))) Clear();
+        else if (_displayedTranslation && e.PropertyName == nameof(Settings.QuickReadTarget))
+        {
+            if (_settings.QuickReadTarget == QuickSpeechTarget.Translation)
+                _vm.StopQuickSpeech(_lookupText, _speechLanguage);
+            else
+                _vm.StopQuickSpeech(_details.Text, _translationLanguage);
+            ShowTranslationAudio();
+        }
         else if (_compact)
         {
-            if (_displayedTranslation && e.PropertyName == nameof(Settings.QuickReadTarget))
-            {
-                if (_settings.QuickReadTarget == QuickSpeechTarget.Translation)
-                    _vm.StopQuickSpeech(_lookupText, _speechLanguage);
-                else
-                    _vm.StopQuickSpeech(_details.Text, _translationLanguage);
-            }
-            if (_displayedTranslation && e.PropertyName is nameof(Settings.QuickShowAudio) or nameof(Settings.QuickReadTarget)
-                or nameof(Settings.QuickAccent) or nameof(Settings.FontSize))
+            if (_displayedTranslation && e.PropertyName is nameof(Settings.QuickShowAudio) or nameof(Settings.QuickAccent) or nameof(Settings.FontSize))
                 ShowTranslationAudio();
         }
         else if ((e.PropertyName?.StartsWith("InlineDictionaryShow", StringComparison.Ordinal) == true ||
@@ -350,10 +350,10 @@ internal sealed class InlineReadingController : IDisposable
 
     private void ResetContent(bool compact)
     {
+        CloseQuickFeedback();
         if (_compact)
         {
             CtrlSameCHelper.EscapePressed -= DismissCompact;
-            CloseQuickFeedback();
             _outsideClicks?.Dispose();
             _outsideClicks = null;
         }
@@ -363,7 +363,6 @@ internal sealed class InlineReadingController : IDisposable
             ApplyFontSize();
         }
         _speechLanguage = _translationLanguage = LangEnum.Auto;
-        _scroll.VerticalAlignment = compact ? VerticalAlignment.Center : VerticalAlignment.Stretch;
         _displayedDictionary = null;
         _displayedTranslation = false;
         _pronunciationButtons.Clear();
@@ -374,10 +373,15 @@ internal sealed class InlineReadingController : IDisposable
             _translationAudio.Visibility = _details.Visibility = Visibility.Collapsed;
         _details.Text = _word.Text = "";
         _scroll.ScrollToTop();
+        SetResultLayout(compact);
+    }
+
+    private void SetResultLayout(bool translation)
+    {
         var border = (Border)_popup.Child;
-        border.MinWidth = compact ? 0 : 160;
-        border.UseLayoutRounding = compact;
-        border.Padding = compact ? new Thickness(10, 5, 8, 5) : new Thickness(10);
+        border.UseLayoutRounding = translation;
+        border.Padding = translation ? new Thickness(10, 5, 8, 5) : new Thickness(10);
+        _scroll.VerticalAlignment = translation ? VerticalAlignment.Center : VerticalAlignment.Stretch;
     }
 
     private void OnHotkeyChanged(object? sender, PropertyChangedEventArgs e)
@@ -482,6 +486,8 @@ internal sealed class InlineReadingController : IDisposable
 
     private void DisplayTranslation(TranslateResult result)
     {
+        SetResultLayout(true);
+        _header.Visibility = Visibility.Collapsed;
         _details.Text = result.Text;
         _details.Visibility = Visibility.Visible;
         _displayedTranslation = result.IsSuccess;
@@ -496,7 +502,8 @@ internal sealed class InlineReadingController : IDisposable
         _translationAudio.Visibility = Visibility.Collapsed;
         if (_compact && !_settings.QuickShowAudio) return;
         if (!_compact && (!_settings.InlineDictionaryShowPronunciationButtons || _settings.InlineDictionaryAccent == InlineDictionaryAccentMode.None)) return;
-        _translationAudio.Children.Add(_compact ? CreateQuickAudioButton() : CreatePronunciationButton("", _lookupText, ""));
+        var text = _settings.QuickReadTarget == QuickSpeechTarget.Translation ? _details.Text : _lookupText;
+        _translationAudio.Children.Add(_compact ? CreateQuickAudioButton(text) : CreatePronunciationButton("", text, ""));
         _translationAudio.Visibility = Visibility.Visible;
     }
 
@@ -508,7 +515,7 @@ internal sealed class InlineReadingController : IDisposable
 
     private void OnQuickAudioRightClick(object sender, MouseButtonEventArgs e)
     {
-        if (!_compact || !_displayedTranslation || !_settings.QuickShowAudio || !_popup.IsOpen) return;
+        if (!_displayedTranslation || !_translationAudio.IsVisible || !_popup.IsOpen) return;
         e.Handled = true;
         _settings.QuickReadTarget = _settings.QuickReadTarget == QuickSpeechTarget.Original
             ? QuickSpeechTarget.Translation : QuickSpeechTarget.Original;
@@ -549,10 +556,8 @@ internal sealed class InlineReadingController : IDisposable
         _ => null
     } : null;
 
-    private IconButton CreateQuickAudioButton()
+    private IconButton CreateQuickAudioButton(string text)
     {
-        var translated = _settings.QuickReadTarget == QuickSpeechTarget.Translation;
-        var text = translated ? _details.Text : _lookupText;
         var language = QuickLanguage;
         var button = new IconButton
         {
@@ -669,7 +674,12 @@ internal sealed class InlineReadingController : IDisposable
         }
         else
         {
-            button.Click += (_, _) => _vm.ToggleInlineTts(word);
+            if (_displayedTranslation)
+            {
+                var language = QuickLanguage;
+                button.Click += (_, _) => _vm.ToggleInlineTts(word, language, null, _settings.InlineDictionaryResumeBehavior);
+            }
+            else button.Click += (_, _) => _vm.ToggleInlineTts(word);
             _pronunciationButtons.Add((word, button, label, true));
             UpdatePronunciationButton(word, button, label, true);
         }
@@ -697,7 +707,7 @@ internal sealed class InlineReadingController : IDisposable
 
     private void UpdatePronunciationButton(string key, Control button, string label, bool isTts = false)
     {
-        LangEnum? language = _compact ? QuickLanguage : null;
+        LangEnum? language = _displayedTranslation ? QuickLanguage : null;
         var locale = _compact ? QuickLocale : null;
         var playing = isTts ? _vm.IsInlineTtsPlaying(key, language, locale) : _vm.IsInlinePronunciationPlaying(key);
         var paused = isTts ? _vm.IsInlineTtsPaused(key, language, locale) : _vm.IsInlinePronunciationPaused(key);
@@ -706,11 +716,11 @@ internal sealed class InlineReadingController : IDisposable
         var tooltip = playing ? Localized("Inline_Pause", "Pause")
             : restart ? Localized("InlineDictionary_ResumeRestart", "Play from start")
             : paused ? Localized("InlineDictionary_ResumeContinue", "Resume")
-            : _compact ? QuickTargetLabel
+            : _displayedTranslation ? QuickTargetLabel
             : isTts ? Localized("QuickTranslate_SpeakSelection", "Read selected text")
             : string.IsNullOrEmpty(label) ? Localized("PlayPronunciation", "Play pronunciation")
             : string.Format(Localized("Inline_PlayPronunciationAccent", "Play {0} pronunciation"), label);
-        if (_compact)
+        if (_displayedTranslation)
         {
             if (playing || paused) tooltip += " · " + QuickTargetLabel;
             tooltip += "\n" + QuickSwitchHint;
@@ -774,12 +784,9 @@ internal sealed class InlineReadingController : IDisposable
         var (_, detectedSource, detectedTarget) = await LanguageDetector.GetLanguageAsync(text, source, target, ct,
             preferLocal: disconnected, retryLocal: backup != null);
         ct.ThrowIfCancellationRequested();
-        if (_compact)
-        {
-            _translationLanguage = detectedTarget;
-            _speechLanguage = source == LangEnum.Auto && (_settings.LanguageDetector == LanguageDetectorType.Local || disconnected)
-                ? LangEnum.Auto : detectedSource;
-        }
+        _translationLanguage = detectedTarget;
+        _speechLanguage = source == LangEnum.Auto && (_settings.LanguageDetector == LanguageDetectorType.Local || disconnected)
+            ? LangEnum.Auto : detectedSource;
         // 插件的生命周期属于在线任务，超时切换服务时不提前释放仍在退出的实例。
         async Task RunOnline(TranslateRequest request, TranslateResult output, CancellationToken token)
         {
@@ -853,7 +860,7 @@ internal sealed class InlineReadingController : IDisposable
     {
         _debounce?.Cancel();
         Cancel();
-        if (!_compact && _selectionBox == null && !_popup.IsOpen) return;
+        if (!_compact && _selectionBox == null && !_popup.IsOpen && !_displayedTranslation) return;
         _selectionBox = null;
         _lookupText = "";
         ResetContent(false);

@@ -2,6 +2,8 @@ using Microsoft.Extensions.Logging;
 using STranslate.Core;
 using STranslate.Helpers;
 using System.Drawing;
+using System.Runtime.InteropServices;
+using Windows.Win32.UI.Accessibility;
 
 namespace STranslate.Services;
 
@@ -14,6 +16,11 @@ public sealed class MouseSelectionService : IDisposable
     private readonly Settings _settings;
     private readonly ILogger<MouseSelectionService> _logger;
     private readonly Func<int, Task<string?>> _getSelectedTextAsync;
+    private readonly Func<Point, Task<bool>> _hasSelection;
+    private int _gesture;
+    // 慢速应用还在返回上一次选区时，允许新手势独立检查，限制并发以免堆积。
+    private readonly SemaphoreSlim _probeSlots = new(2, 2);
+    private const int ProbeLifetimeMs = 800;
     private readonly Lock _stateLock = new();
     private readonly SemaphoreSlim _captureLock = new(1, 1);
     private bool _directTranslationEnabled;
@@ -31,7 +38,7 @@ public sealed class MouseSelectionService : IDisposable
         MouseHookService mouseHookService,
         Settings settings,
         ILogger<MouseSelectionService> logger)
-        : this(mouseHookService, settings, logger, timeout => ClipboardHelper.GetSelectedTextAsync(timeout))
+        : this(mouseHookService, settings, logger, timeout => ClipboardHelper.GetSelectedTextAsync(timeout), CheckSelectionAsync)
     {
     }
 
@@ -39,12 +46,14 @@ public sealed class MouseSelectionService : IDisposable
         IMouseHookService mouseHookService,
         Settings settings,
         ILogger<MouseSelectionService> logger,
-        Func<int, Task<string?>> getSelectedTextAsync)
+        Func<int, Task<string?>> getSelectedTextAsync,
+        Func<Point, Task<bool>> hasSelection)
     {
         _mouseHookService = mouseHookService;
         _settings = settings;
         _logger = logger;
         _getSelectedTextAsync = getSelectedTextAsync;
+        _hasSelection = hasSelection;
         _mouseHookService.SelectionStarted += OnSelectionStarted;
         _mouseHookService.SelectionCompleted += OnSelectionCompleted;
     }
@@ -99,6 +108,7 @@ public sealed class MouseSelectionService : IDisposable
 
             _directTranslationEnabled = directTranslationEnabled;
             _iconEnabled = iconEnabled;
+            Interlocked.Increment(ref _gesture);
             if (!shouldRun)
                 StopHookWhenIdle();
         }
@@ -124,6 +134,7 @@ public sealed class MouseSelectionService : IDisposable
                 return false;
 
             _incrementalEnabled = true;
+            Interlocked.Increment(ref _gesture);
         }
 
         IconDismissRequested?.Invoke(this, EventArgs.Empty);
@@ -173,7 +184,10 @@ public sealed class MouseSelectionService : IDisposable
     }
 
     private void OnSelectionStarted(object? sender, Point point)
-        => SelectionStarted?.Invoke(this, point);
+    {
+        Interlocked.Increment(ref _gesture);
+        SelectionStarted?.Invoke(this, point);
+    }
 
     private void OnSelectionCompleted(object? sender, MouseSelectionCompletedEventArgs e)
     {
@@ -201,7 +215,62 @@ public sealed class MouseSelectionService : IDisposable
         }
 
         if (iconEnabled)
-            IconRequested?.Invoke(this, e.ScreenPoint);
+            _ = RequestIconAsync(e.ScreenPoint);
+    }
+
+    internal async Task RequestIconAsync(Point point)
+    {
+        var gesture = Volatile.Read(ref _gesture);
+        var foreground = Win32Helper.GetForegroundWindow();
+        try
+        {
+            var started = Environment.TickCount64;
+            if (!await _probeSlots.WaitAsync(ProbeLifetimeMs).ConfigureAwait(false)) return;
+            bool selected;
+            try
+            {
+                if (gesture != Volatile.Read(ref _gesture) || !CanTranslateFromIcon()) return;
+                selected = await _hasSelection(point).ConfigureAwait(false) && Environment.TickCount64 - started < ProbeLifetimeMs;
+            }
+            finally { _probeSlots.Release(); }
+            if (selected &&
+                gesture == Volatile.Read(ref _gesture) && CanTranslateFromIcon() &&
+                foreground == Win32Helper.GetForegroundWindow())
+                IconRequested?.Invoke(this, point);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Selection provider unavailable.");
+        }
+    }
+
+    private static async Task<bool> CheckSelectionAsync(Point point)
+    {
+        // 等待目标应用处理鼠标抬起。只查询选区，不发送 Ctrl+C 或读取剪贴板。
+        await Task.Delay(45).ConfigureAwait(false);
+        var client = (IUIAutomation)new CUIAutomation();
+        var element = client.ElementFromPoint(point);
+        if (element == null || element.CurrentProcessId == Environment.ProcessId) return false;
+        var walker = client.RawViewWalker;
+        for (var depth = 0; depth < 6 && element != null; depth++)
+        {
+            if (element.CurrentIsPassword) return false;
+            if (element.GetCurrentPattern(UIA_PATTERN_ID.UIA_TextPatternId) is IUIAutomationTextPattern text &&
+                text.SupportedTextSelection != 0)
+            {
+                var ranges = text.GetSelection();
+                var count = Math.Min(ranges?.Length ?? 0, 8);
+                for (var i = 0; i < count; i++)
+                {
+                    var sample = ranges!.GetElement(i).GetText(256);
+                    try { if (!sample.AsSpan().IsWhiteSpace()) return true; }
+                    finally { Marshal.FreeBSTR(sample); }
+                }
+                return false;
+            }
+            element = walker.GetParentElement(element);
+        }
+        return false;
     }
 
     private async Task CaptureAndPublishAsync(EventHandler<string>? handler)

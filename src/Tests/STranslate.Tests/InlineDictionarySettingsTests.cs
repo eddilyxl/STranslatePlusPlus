@@ -101,9 +101,9 @@ public class InlineDictionarySettingsTests
             {
                 Source = new Uri("/STranslate;component/Controls/IconButton.xaml", UriKind.Relative)
             });
-            Size Render(string text)
+            Size Render(string text, bool compact = true)
             {
-                typeof(InlineReadingController).GetMethod("ResetContent", flags)!.Invoke(controller, [true]);
+                typeof(InlineReadingController).GetMethod("ResetContent", flags)!.Invoke(controller, [compact]);
                 typeof(InlineReadingController).GetField("_lookupText", flags)!.SetValue(controller, "degradation");
                 typeof(InlineReadingController).GetField("_speechLanguage", flags)!.SetValue(controller, LangEnum.English);
                 typeof(InlineReadingController).GetField("_translationLanguage", flags)!.SetValue(controller, LangEnum.ChineseSimplified);
@@ -245,6 +245,39 @@ public class InlineDictionarySettingsTests
             Assert.Empty(audio.Children.Cast<UIElement>());
             Assert.Empty(Part<TextBlock>("_details").Text);
             Assert.False(player.IsPlaying);
+            if (target == QuickSpeechTarget.Original)
+            {
+                Flush();
+                keys.QuickTranslateEnabled = false;
+                settings.QuickShowAudio = false;
+                settings.InlineDictionaryEnabled = true;
+                settings.InlineDictionaryShowPronunciationButtons = true;
+                settings.InlineDictionaryFontSize = 13;
+                player.Unsupported = LangEnum.Auto;
+                Render("交易。", compact: false);
+                popup.StaysOpen = false;
+                popup.IsOpen = true;
+                Flush();
+                Assert.InRange(border.ActualWidth, 70, 108);
+                Assert.InRange(border.ActualHeight, 24, 42);
+                Button Speaker() => Assert.IsType<Button>(Assert.Single(audio.Children.Cast<UIElement>()));
+                RightClick(Speaker());
+                Assert.Equal(QuickSpeechTarget.Original, settings.QuickReadTarget);
+                player.Finish = new();
+                Speaker().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(("degradation", LangEnum.English, (string?)null), player.Source);
+                RightClick(Speaker());
+                Assert.True(player.Token.IsCancellationRequested);
+                player.Finish.TrySetResult();
+                Flush();
+                player.Finish = new();
+                Speaker().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(("交易。", LangEnum.ChineseSimplified, (string?)null), player.Source);
+                player.Finish.TrySetResult();
+                popup.IsOpen = false;
+                Flush();
+                Assert.Null(Part<ToolTip?>("_quickFeedback"));
+            }
             window.Close();
         }
     }
